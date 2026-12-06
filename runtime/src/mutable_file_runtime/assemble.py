@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from .errors import (
+    ConfigError,
     layer_overlap,
     layer_targets_local,
     required_layer_path_missing,
@@ -34,7 +35,7 @@ def _ensure_object_path(document, path):
 def _set_object_path(document, path, value):
     if path == ():
         if not isinstance(value, dict):
-            raise RuntimeError(root_not_object())
+            raise ConfigError(root_not_object())
         document.clear()
         document.update(clone(value))
         return
@@ -51,7 +52,7 @@ def _merge_layer_value(target, path, incoming, layer_name):
         for key, value in incoming.items():
             _merge_layer_value(target, path + (key,), value, layer_name)
         return
-    raise RuntimeError(layer_overlap(path, layer_name))
+    raise ConfigError(layer_overlap(path, layer_name))
 
 
 def _load_layer_source(document, layer):
@@ -60,7 +61,7 @@ def _load_layer_source(document, layer):
     source_path = Path(layer.source.path)
     if not source_path.exists():
         if layer.required:
-            raise RuntimeError(required_layer_source_missing(layer.name, str(source_path)))
+            raise ConfigError(required_layer_source_missing(layer.name, str(source_path)))
         return MISSING
     adapter = get_format(document.format)
     return adapter.load_file(source_path)
@@ -70,14 +71,14 @@ def assemble_document(document):
     desired = {}
     for layer in document.layers:
         if document.ownership.mode_for(layer.to_path) == "local":
-            raise RuntimeError(layer_targets_local(layer.name, layer.to_path))
+            raise ConfigError(layer_targets_local(layer.name, layer.to_path))
         layer_document = _load_layer_source(document, layer)
         if layer_document is MISSING:
             continue
         node = _lookup_mapping_path(layer_document, layer.from_path)
         if node is MISSING:
             if layer.required:
-                raise RuntimeError(required_layer_path_missing(layer.name, layer.from_path))
+                raise ConfigError(required_layer_path_missing(layer.name, layer.from_path))
             continue
         _merge_layer_value(desired, layer.to_path, node, layer.name)
     return desired

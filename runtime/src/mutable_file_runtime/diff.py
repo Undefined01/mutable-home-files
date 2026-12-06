@@ -6,13 +6,21 @@ import json
 from typing import Iterable
 
 from .errors import cannot_insert_at_root, insert_requires_array_index
-from .model import EditOp, InsertOp, PathType, RemoveOp, SetOp, clone, is_mapping, is_sequence
+from .model import (
+    EditOp,
+    InsertOp,
+    PathType,
+    RemoveOp,
+    SetOp,
+    clone,
+    is_mapping,
+    is_sequence,
+    values_equal,
+)
 
 
-
-def _canonical(value):
+def _canonical(value) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
-
 
 
 def _diff_list(old, new, path: PathType, ops: list[EditOp]) -> None:
@@ -47,11 +55,10 @@ def _diff_list(old, new, path: PathType, ops: list[EditOp]) -> None:
                 ops.append(RemoveOp(path=path + (cursor,)))
                 net_offset -= 1
         if (j2 - j1) > shared:
-            for value in new[j1 + shared:j2]:
+            for value in new[j1 + shared : j2]:
                 ops.append(InsertOp(path=path + (cursor,), value=clone(value)))
                 cursor += 1
                 net_offset += 1
-
 
 
 def _diff_node(old, new, path: PathType, ops: list[EditOp]) -> None:
@@ -70,9 +77,8 @@ def _diff_node(old, new, path: PathType, ops: list[EditOp]) -> None:
         _diff_list(old, new, path, ops)
         return
 
-    if old != new:
+    if not values_equal(old, new):
         ops.append(SetOp(path=path, value=clone(new)))
-
 
 
 def diff_documents(old, new) -> tuple[EditOp, ...]:
@@ -81,20 +87,23 @@ def diff_documents(old, new) -> tuple[EditOp, ...]:
     return tuple(ops)
 
 
-
-def format_ops_for_error(left_name: str, right_name: str, ops: Iterable[EditOp], left, right) -> str:
+def format_ops_for_error(
+    left_name: str, right_name: str, ops: Iterable[EditOp], left, right
+) -> str:
     lines: list[str] = []
     for operation in ops:
         path = ".".join(str(segment) for segment in operation.path) or "<root>"
         if isinstance(operation, RemoveOp):
-            lines.append(f"{path}: {left_name}={json.dumps(_lookup_value(left, operation.path), sort_keys=True)} {right_name}=<missing>")
+            lines.append(
+                f"{path}: {left_name}={json.dumps(_lookup_value(left, operation.path), sort_keys=True)} "
+                f"{right_name}=<missing>"
+            )
             continue
         lines.append(
             f"{path}: {left_name}={json.dumps(_lookup_value(left, operation.path), sort_keys=True)} "
             f"{right_name}={json.dumps(getattr(operation, 'value', _lookup_value(right, operation.path)), sort_keys=True)}"
         )
     return "; ".join(lines)
-
 
 
 def _lookup_value(document, path: PathType):
@@ -111,10 +120,8 @@ def _lookup_value(document, path: PathType):
     return cursor
 
 
-
 def _empty_container(next_segment):
     return [] if isinstance(next_segment, int) else {}
-
 
 
 def _ensure_parent(root, path: PathType):
@@ -133,6 +140,19 @@ def _ensure_parent(root, path: PathType):
         cursor = cursor[segment]
     return cursor
 
+
+def _find_parent(root, path: PathType):
+    cursor = root
+    for segment in path[:-1]:
+        if isinstance(segment, int):
+            if not isinstance(cursor, list) or segment < 0 or segment >= len(cursor):
+                return None
+            cursor = cursor[segment]
+            continue
+        if not isinstance(cursor, dict) or segment not in cursor:
+            return None
+        cursor = cursor[segment]
+    return cursor
 
 
 def apply_ops(document, operations: Iterable[EditOp]):
@@ -159,12 +179,14 @@ def apply_ops(document, operations: Iterable[EditOp]):
             if path == ():
                 result = {}
                 continue
-            parent = _ensure_parent(result, path)
+            parent = _find_parent(result, path)
+            if parent is None:
+                continue
             leaf = path[-1]
             if isinstance(leaf, int):
-                if 0 <= leaf < len(parent):
+                if isinstance(parent, list) and 0 <= leaf < len(parent):
                     del parent[leaf]
-            else:
+            elif isinstance(parent, dict):
                 parent.pop(leaf, None)
             continue
 

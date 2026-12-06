@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 from .model import DocumentSpec, Layer, LayerSource, Ownership, OwnershipRule, TaskFile
 
@@ -112,3 +112,41 @@ def decode_task_file(payload: Any) -> TaskFile:
 def load_task_file(path: str | Path) -> TaskFile:
     payload = json.loads(Path(path).read_text())
     return decode_task_file(payload)
+
+
+def serialize_task_documents(documents: Sequence[DocumentSpec]) -> str:
+    payload = {
+        "version": 5,
+        "documents": [
+            {
+                "target": document.target,
+                "format": document.format,
+                "create": document.create,
+                "mode": document.mode,
+                "state_dir": document.state_dir,
+                "ownership": {
+                    "default": document.ownership.default,
+                    "rules": [
+                        {"path": list(rule.path), "mode": rule.mode}
+                        for rule in document.ownership.rules
+                    ],
+                },
+                "layers": [
+                    {
+                        "name": layer.name,
+                        "source": (
+                            {"kind": layer.source.kind, "value": layer.source.value}
+                            if layer.source.kind == "inline"
+                            else {"kind": layer.source.kind, "path": layer.source.path}
+                        ),
+                        "from": list(layer.from_path),
+                        "to": list(layer.to_path),
+                        "required": layer.required,
+                    }
+                    for layer in document.layers
+                ],
+            }
+            for document in documents
+        ],
+    }
+    return json.dumps(payload, indent=2, sort_keys=True) + "\n"

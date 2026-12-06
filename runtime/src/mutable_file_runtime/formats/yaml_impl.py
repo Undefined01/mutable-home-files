@@ -6,9 +6,10 @@ from typing import Sequence
 
 from ruamel.yaml import YAML
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
+from ruamel.yaml.error import YAMLError
 
+from ..errors import FormatError
 from ..model import EditOp, InsertOp, RemoveOp, SetOp
-
 
 
 def _yaml():
@@ -16,7 +17,6 @@ def _yaml():
     yaml.preserve_quotes = True
     yaml.indent(mapping=2, sequence=4, offset=2)
     return yaml
-
 
 
 def _plain(value):
@@ -29,7 +29,6 @@ def _plain(value):
     if isinstance(value, list):
         return [_plain(item) for item in value]
     return value
-
 
 
 def _rt(value):
@@ -46,10 +45,8 @@ def _rt(value):
     return value
 
 
-
 def _make_container(next_segment):
     return CommentedSeq() if isinstance(next_segment, int) else CommentedMap()
-
 
 
 def _ensure_parent(document, path):
@@ -63,8 +60,24 @@ def _ensure_parent(document, path):
                 cursor[segment] = _make_container(next_segment)
             cursor = cursor[segment]
             continue
-        if segment not in cursor or not isinstance(cursor[segment], (dict, list, CommentedMap, CommentedSeq)):
+        if segment not in cursor or not isinstance(
+            cursor[segment], (dict, list, CommentedMap, CommentedSeq)
+        ):
             cursor[segment] = _make_container(next_segment)
+        cursor = cursor[segment]
+    return cursor
+
+
+def _find_parent(document, path):
+    cursor = document
+    for segment in path[:-1]:
+        if isinstance(segment, int):
+            if not isinstance(cursor, (list, CommentedSeq)) or segment < 0 or segment >= len(cursor):
+                return None
+            cursor = cursor[segment]
+            continue
+        if not isinstance(cursor, (dict, CommentedMap)) or segment not in cursor:
+            return None
         cursor = cursor[segment]
     return cursor
 
@@ -77,7 +90,10 @@ class YamlFormat:
 
     def load_text(self, text: str):
         yaml = _yaml()
-        loaded = yaml.load(text) if text.strip() else CommentedMap()
+        try:
+            loaded = yaml.load(text) if text.strip() else CommentedMap()
+        except YAMLError as exc:
+            raise FormatError(f"Invalid YAML: {exc}") from exc
         if loaded is None:
             return {}
         return _plain(loaded)
@@ -90,7 +106,10 @@ class YamlFormat:
 
     def apply_ops(self, original_text: str, operations: Sequence[EditOp]):
         yaml = _yaml()
-        document = yaml.load(original_text) if original_text.strip() else CommentedMap()
+        try:
+            document = yaml.load(original_text) if original_text.strip() else CommentedMap()
+        except YAMLError as exc:
+            raise FormatError(f"Invalid YAML: {exc}") from exc
         if document is None:
             document = CommentedMap()
         for operation in operations:
@@ -114,7 +133,9 @@ class YamlFormat:
                 if path == ():
                     document = CommentedMap()
                     continue
-                parent = _ensure_parent(document, path)
+                parent = _find_parent(document, path)
+                if parent is None:
+                    continue
                 leaf = path[-1]
                 if isinstance(leaf, int):
                     if 0 <= leaf < len(parent):

@@ -12,13 +12,10 @@ Implemented:
 - option validation for file-level `value` / `source` / `layers` exclusivity
 - normalized absolute target generation with target defaulting to the attribute name
 - aggregated JSON task-file generation for schema version `5`
-- task payload shape with `documents`, nested `source`, absolute `target`, and ownership `default` / `rules`
 - ordered `layers` support with `from` -> `to` mappings
 - switch-time activation hook through `home.activation = lib.hm.dag.entryAfter [ "writeBoundary" ]`
-- activation block aligned with current Home Manager conventions through `verboseEcho` and `run --silence`
 - flake-level default Home Manager module wiring that injects the packaged runtime automatically
 - Home Manager eval tests for normalized task payloads, defaults, ordering, flake-module wiring, activation-block generation, and assertion failures
-- flake test registration deduplicated so `test-*` outputs, `checks`, and `nix run .#tests` are derived from the same named test set
 
 Not implemented yet:
 
@@ -29,56 +26,30 @@ Not implemented yet:
 
 Implemented:
 
-- task-file loading for schema version `5`
-- interface-oriented runtime split across schema, assembly, diff, merge, projection, reconcile, and format implementations
-- ordered layer loading from `inline`, `store_path`, and `runtime_path` sources
-- overlap-validated layer assembly before any local comparison
-- absolute-target reconciliation without `--home-directory`
-- git-backed runtime state in one bare repository per `state_dir`
-- persistent `live` and `applied` branches
-- raw target text history in `live`
-- prettified managed-view history in `applied`
-- `.mutable-file/task.json` snapshots in `applied`
-- ownership-aware projections for desired and local applied views
-- ownership-aware merge planning with `declared`, `sealed`, and `local`
-- takeover detection for newly managed fields
-- ordered semantic operations: `set`, `remove`, and `insert`
-- JSON format implementation for semantic load and operation-based rewrite
-- YAML format implementation through `ruamel.yaml` round-trip editing
-- TOML format implementation through `tomlkit` round-trip editing
-- semantic verification after render before atomic write
-- fixed conflict-session branches: `desired`, `local`, and `resolve`
-- fixed resolve worktree under the runtime state directory
-- reuse of an existing `resolve` merge commit on later runs
-- pending-resolution apply driven by `diff(local, resolve)` so sealed-field cleanup can take effect
-- repo-level reconciliation per `state_dir` so one run can update multiple targets atomically
-- runtime Nix package and package-level `passthru.tests.pytest`
-- runtime unit coverage for schema, assembly, diff, merge, git-backed state, format implementations, conflict sessions, and end-to-end reconcile
+- task-file loading and serialization for schema version `5`
+- ordered layer loading from `inline`, `store_path`, and `runtime_path` sources with strict overlap validation
+- ownership-aware projections and merge planning (`declared`, `sealed`, `local`) with strict `bool` vs `int` equality
+- ordered semantic operations (`set`, `remove`, `insert`) with safe non-creating `RemoveOp` traversal
+- JSON, YAML (`ruamel.yaml`), and TOML (`tomlkit`) round-trip format adapters
+- per-`state_dir` exclusive `flock` locking
+- git-backed runtime state (`live`, `applied`) preserving full conflict resolution history on `live`
+- unstaged hunk-mode Git merge conflict sessions (`ours` = full on-disk files, `theirs` = full task-overridden files, `resolve` worktree with `MERGE_HEAD` intact and index unstaged via `git read-tree HEAD`)
+- multi-commit resolution support on `resolve` (`is_ancestor(theirs, resolve)`)
+- worktree cleanliness and parse validation before applying resolutions
+- `--force` override for accepting committed resolutions that differ from tasks
+- CLI subcommands: `apply`, `continue`, `abort`, `status`, `diff`, `check`, `path`, `log` (plus backward-compatible `--task-file` and `--abort` flags)
+- comprehensive unit and CLI test suite covering schema, assembly, diff, merge, git state, formats, conflict sessions, multi-commit resolution, `--force`, and CLI commands
 
 Not implemented yet:
 
 - multiple simultaneous conflict sessions in one state repository
-- old JSON snapshot migration into the Git state repository
-- richer locking than the current single-process assumption
 - declarative array path support in layer projection
 - advanced merge strategies beyond strict object/object layer overlap
-
-Environment note:
-
-- the dev shell and packaged runtime provide `git`, `ruamel.yaml`, and `tomlkit`
-- old runtime JSON snapshots are ignored rather than migrated
 
 ## Verification targets
 
 - `nix develop path:. -c python -m pytest runtime/tests -q`
-- `nix build path:.#test-runtime-pytest`
+- `nix build path:.#mutable-file-runtime`
 - `nix build path:.#test-home-manager-eval`
 - `nix build path:.#test-all`
-- `nix run path:.#tests -- --list`
 - `nix run path:.#tests`
-
-## Next step
-
-1. harden locking around the shared state repository and resolve worktree lifecycle
-2. decide whether array-addressing should be exposed in Home Manager `from` / `to`
-3. refine conflict-session UX and diagnostics around abort/resume flows

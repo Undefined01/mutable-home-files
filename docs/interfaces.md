@@ -114,10 +114,10 @@ The runtime guarantees:
 - schema version checking before execution
 - deterministic layer assembly for a fixed task file
 - overlap validation before any local-file comparison or writes
-- git-backed state storage in one bare repository per `state_dir`
-- raw local history in `live` and managed declarative history in `applied`
-- conflict-session branches `desired`, `local`, and `resolve`
-- a fixed resolve worktree that persists across retries until completion or abort
+- git-backed state storage in one bare repository per `state_dir` guarded by an exclusive file lock
+- raw local history in `live` (preserving conflict traces) and managed declarative history in `applied`
+- unstaged hunk-mode conflict-session branches `ours`, `theirs`, and `resolve`
+- a fixed resolve worktree that supports multiple commits, `--force` override, and CLI subcommands (`apply`, `continue`, `abort`, `status`, `diff`, `check`, `path`, `log`)
 - format adaptation behind explicit implementations rather than shell snippets in the core merge logic
 
 ## Runtime state contract
@@ -129,8 +129,8 @@ The runtime repository keeps these persistent branches:
 
 And these conflict-session branches when needed:
 
-- `desired`
-- `local`
+- `ours`
+- `theirs`
 - `resolve`
 
 Tree layout rules:
@@ -179,22 +179,19 @@ Rules inherit recursively: a child path uses the most specific matching rule, ot
 When local changes conflict with the current declarative managed view, the runtime:
 
 1. leaves `live` and `applied` unchanged
-2. writes the current desired managed view into `desired`
-3. writes the current local applied view into `local`
-4. checks out `resolve` in the fixed resolve worktree
-5. starts a Git merge so the user can inspect and resolve it manually
+2. writes the full current on-disk file(s) into `ours` (parent: `live`)
+3. writes the full expected task-overridden file(s) into `theirs` (parent: `ours`)
+4. checks out `resolve` at `ours` in `state_dir/resolve`, runs `git merge --no-commit --no-ff theirs`, and unstages with `git read-tree HEAD`
+5. saves `pending-task.json` for `continue` / `check`
 
-Later runs obey this rule:
+Later runs obey this state machine:
 
-- if `resolve` is still an in-progress merge, the runtime refuses to continue until the user finishes or aborts it
-- if `resolve` already has a merge commit, the runtime reuses that merge result instead of recomputing the local conflict basis
+- if `MERGE_HEAD` exists (`merge_in_progress`), the runtime refuses to continue until the user commits or aborts
+- if the merge was aborted (`theirs` not an ancestor of `resolve`), the runtime cleans up and reconciles freshly
+- if the worktree has uncommitted changes (`dirty`), the runtime refuses until changes are committed or discarded
+- if `theirs` is an ancestor of `resolve` (`ready`, supporting 1 or multiple commits), the runtime validates syntax, target set, local freshness, and `project_local(resolve) == desired_managed` (unless `--force` is passed)
 
-A pending resolution is accepted only when:
-
-- `resolve` still matches the current task-derived managed view
-- the current local applied projection still matches the stored `local` branch
-
-Pending-resolution apply is driven by `diff(local, resolve)`, which allows manual deletions, including sealed-field cleanup, to affect the real target file even when the task-derived managed view did not change.
+When accepted, `live` advances with `resolve` as its parent (preserving the full trace), `applied` records `desired_managed` + `.mutable-file/task.json`, and the conflict session is cleaned up.
 
 ## Reconcile contract
 

@@ -76,9 +76,9 @@ The runtime consumes a schema v5 task file with absolute targets and no explicit
 Current runtime state is git-backed:
 
 - one bare repository per `state_dir`
-- `live` stores raw target text from the last successful apply
+- `live` stores raw full target text from the last successful apply (and retains conflict resolution merge traces)
 - `applied` stores prettified managed views plus `.mutable-file/task.json`
-- `desired`, `local`, and `resolve` drive conflict sessions in a fixed resolve worktree
+- `ours`, `theirs`, and `resolve` drive unstaged hunk-mode conflict sessions in a fixed resolve worktree
 
 Normal successful runs work in semantic phases:
 
@@ -90,12 +90,13 @@ Normal successful runs work in semantic phases:
 6. apply those operations through JSON, YAML, or TOML implementations
 7. verify the rendered file semantically and update `live` / `applied`
 
-When local changes conflict with current declarative intent, the runtime creates a conflict session:
+When local changes conflict with current declarative intent, the runtime creates an unstaged Git merge conflict session:
 
-- `desired` contains the current managed target view
-- `local` contains the current local applied view
-- `resolve` is checked out in a fixed worktree and merged against `local`
-- later runs reuse a merge commit on `resolve` until the user aborts or the session is accepted
+- `ours` contains the full current on-disk target file(s)
+- `theirs` contains the full expected file(s) after task overrides (aligned with local layout for clean diffs)
+- `resolve` is checked out in a fixed worktree at `ours`, merged with `theirs` (`--no-commit --no-ff`), and unstaged via `git read-tree HEAD` so `git add -p` / `git checkout -p` / `lazygit` hunk mode works directly
+- multiple follow-up commits on `resolve` are supported; apply validates declarative consistency by default or accepts `--force`
+- ergonomic CLI subcommands (`apply`, `continue`, `abort`, `status`, `diff`, `check`, `path`, `log`) manage sessions from anywhere
 
 Important semantics:
 

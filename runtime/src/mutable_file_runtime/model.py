@@ -99,16 +99,6 @@ class MergeResult:
     planned_ops: tuple[EditOp, ...]
 
 
-@dataclass(frozen=True)
-class StateSnapshot:
-    version: int
-    target: str
-    format: str
-    ownership: Ownership
-    previous_applied: DocumentValue
-    previous_desired: DocumentValue
-
-
 def clone(value: DocumentValue) -> DocumentValue:
     if value is MISSING:
         return MISSING
@@ -116,8 +106,19 @@ def clone(value: DocumentValue) -> DocumentValue:
 
 
 def values_equal(left: DocumentValue, right: DocumentValue) -> bool:
+    """Structural equality that distinguishes bool from int/float."""
     if left is MISSING or right is MISSING:
         return left is right
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and left == right
+    if isinstance(left, dict) and isinstance(right, dict):
+        if len(left) != len(right) or left.keys() != right.keys():
+            return False
+        return all(values_equal(left[k], right[k]) for k in left)
+    if isinstance(left, list) and isinstance(right, list):
+        if len(left) != len(right):
+            return False
+        return all(values_equal(a, b) for a, b in zip(left, right))
     return left == right
 
 
